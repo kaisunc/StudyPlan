@@ -79,3 +79,5 @@ button.egg { background: linear-gradient(90deg, #d1495b, #edae49, #00798c, #6a4c
 .ink { flex: 1; height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
 .ink div { height: 100%; width: 100%; background: var(--accent); }
 .kaleido canvas { flex: 1; width: 100%; min-height: 0; touch-action: none; display: block; }
+.kaleido-gallery { display: flex; flex-wrap: wrap; gap: 10px; }
+.kaleido-icon { border: 1px solid var(--line); border-radius: 50%; background: var(--bg); }
