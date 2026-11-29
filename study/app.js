@@ -217,6 +217,8 @@ function testView(key) {
 		if (wrongIds.length) actions.append(el("button", { type: "button", onclick: () => { retryPlan = { key, ids: wrongIds }; rerender(); } }, `只練錯題（${wrongIds.length} 題）`));
 		actions.append(el("button", { type: "button", class: "secondary", onclick: () => rerender() }, "整份重做"),
 			el("a", { class: "btn secondary", href: `#/review/${key}` }, "回去複習"), el("a", { class: "btn secondary", href: termLink(term) }, "回章節列表"));
+		const streak = !retry && score === 100 ? perfectStreak() : 0;
+		if (streak) actions.prepend(el("button", { type: "button", class: "egg", onclick: () => openKaleidoscope(streak) }, `✨ 連續 ${streak} 次滿分！`));
 		const banner = el("div", { class: "card banner" },
 			el("div", { class: "muted" }, retry ? "錯題練習結果（不計入章節分數）" : "測驗結果"),
 			el("div", { class: "big" }, `${score} 分`),
@@ -246,51 +248,21 @@ function notFound() { return [el("h1", {}, "找不到這個頁面"), el("a", { c
 
 // ---------- scratchpad (數學、自然 的複習與測驗頁) ----------
 const PAD_SUBJECTS = ["數學", "自然"];
-const KALEIDO_FOLDS = [1, 3, 4, 5, 6]; // 1 = 一般草稿；其他 = 繞中心旋轉複製幾份（萬花筒）
 const pad = (() => {
 	const canvas = el("canvas");
 	const ctx = canvas.getContext("2d");
-	let strokes = [], current = null, pointer = null, folds = 1;
-	let G = { cx: 0, cy: 0, R: 0 }; // 畫布中心與萬花筒最大半徑（CSS 像素）
+	let strokes = [], current = null, pointer = null;
 	function pen() { ctx.lineWidth = 2.5; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.strokeStyle = getComputedStyle(document.body).color; }
-	// 畫出筆畫 s 從第 from 點開始的部分；萬花筒筆畫的點以畫布中心為原點，旋轉複製並裁切在圓內
-	function trace(s, from) {
-		const pts = s.pts.slice(Math.max(0, from - 1));
-		const [ox, oy] = s.folds > 1 ? [G.cx, G.cy] : [0, 0];
-		ctx.save();
-		if (s.folds > 1) { ctx.beginPath(); ctx.arc(G.cx, G.cy, G.R, 0, 2 * Math.PI); ctx.clip(); }
-		for (let k = 0; k < s.folds; k++) {
-			const a = (2 * Math.PI * k) / s.folds, cos = Math.cos(a), sin = Math.sin(a);
-			const at = ([x, y]) => [ox + x * cos - y * sin, oy + x * sin + y * cos];
-			ctx.beginPath();
-			pts.forEach((p, i) => { const [x, y] = at(p); if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); });
-			if (pts.length === 1) { const [x, y] = at(pts[0]); ctx.lineTo(x + 0.1, y); }
-			ctx.stroke();
-		}
-		ctx.restore();
-	}
-	function guide() {
-		ctx.save(); ctx.strokeStyle = getComputedStyle(document.body).getPropertyValue("--accent"); ctx.globalAlpha = 0.35; ctx.lineWidth = 1.5; ctx.setLineDash([6, 6]);
-		ctx.beginPath(); ctx.arc(G.cx, G.cy, G.R, 0, 2 * Math.PI); ctx.stroke();
-		ctx.setLineDash([]); ctx.beginPath(); ctx.arc(G.cx, G.cy, 3, 0, 2 * Math.PI); ctx.stroke();
-		ctx.restore();
-	}
 	function redraw() {
 		ctx.clearRect(0, 0, canvas.width, canvas.height); pen();
-		if (folds > 1) guide();
-		for (const s of strokes) trace(s, 0);
+		for (const s of strokes) { ctx.beginPath(); s.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); if (s.length === 1) ctx.lineTo(s[0][0] + 0.1, s[0][1]); ctx.stroke(); }
 	}
-	function resize() {
-		const r = canvas.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
-		canvas.width = Math.round(r.width * dpr); canvas.height = Math.round(r.height * dpr); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-		G = { cx: r.width / 2, cy: r.height / 2, R: Math.min(r.width, r.height) / 2 - 8 };
-		redraw();
-	}
-	function point(e, s) { const r = canvas.getBoundingClientRect(), [ox, oy] = s.folds > 1 ? [G.cx, G.cy] : [0, 0]; return [e.clientX - r.left - ox, e.clientY - r.top - oy]; }
-	canvas.addEventListener("pointerdown", (e) => { if (pointer !== null) return; pointer = e.pointerId; canvas.setPointerCapture(e.pointerId); current = { folds, pts: [] }; current.pts.push(point(e, current)); strokes.push(current); trace(current, 0); });
+	function resize() { const r = canvas.getBoundingClientRect(), dpr = window.devicePixelRatio || 1; canvas.width = Math.round(r.width * dpr); canvas.height = Math.round(r.height * dpr); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); redraw(); }
+	function point(e) { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
+	canvas.addEventListener("pointerdown", (e) => { if (pointer !== null) return; pointer = e.pointerId; canvas.setPointerCapture(e.pointerId); current = [point(e)]; strokes.push(current); redraw(); });
 	canvas.addEventListener("pointermove", (e) => {
 		if (e.pointerId !== pointer) return;
-		for (const ev of e.getCoalescedEvents ? e.getCoalescedEvents() : [e]) { current.pts.push(point(ev, current)); trace(current, current.pts.length - 1); }
+		for (const ev of e.getCoalescedEvents ? e.getCoalescedEvents() : [e]) { const p = point(ev), q = current[current.length - 1]; current.push(p); ctx.beginPath(); ctx.moveTo(q[0], q[1]); ctx.lineTo(p[0], p[1]); ctx.stroke(); }
 	});
 	const end = (e) => { if (e.pointerId === pointer) { pointer = null; current = null; } };
 	canvas.addEventListener("pointerup", end);
@@ -298,10 +270,8 @@ const pad = (() => {
 
 	const isOpen = () => document.body.classList.contains("pad-open");
 	function setOpen(open) { document.body.classList.toggle("pad-open", open); if (open) resize(); }
-	const foldButton = el("button", { type: "button", class: "secondary", title: "萬花筒" }, "✳ 關");
-	foldButton.addEventListener("click", () => { folds = KALEIDO_FOLDS[(KALEIDO_FOLDS.indexOf(folds) + 1) % KALEIDO_FOLDS.length]; foldButton.textContent = folds > 1 ? `✳ ${folds}` : "✳ 關"; redraw(); });
 	const panel = el("div", { class: "pad" },
-		el("div", { class: "pad-bar" }, el("span", { class: "muted" }, "草稿"), foldButton,
+		el("div", { class: "pad-bar" }, el("span", { class: "muted" }, "草稿"),
 			el("button", { type: "button", class: "secondary", onclick: () => { strokes.pop(); redraw(); } }, "↶ 復原"),
 			el("button", { type: "button", class: "secondary", onclick: () => { strokes = []; redraw(); } }, "清除"),
 			el("button", { type: "button", onclick: () => setOpen(false) }, "收起")),
@@ -311,11 +281,96 @@ const pad = (() => {
 	window.addEventListener("resize", () => { if (isOpen()) resize(); });
 	return { show(on) { strokes = []; document.body.classList.toggle("pad-on", on); if (!on) setOpen(false); else if (isOpen()) redraw(); } };
 })();
+// ---------- 彩蛋：連續滿分萬花筒 ----------
+// 連續滿分次數（不含錯題練習）：1 次 → 3 份，2 次 → 4 份，3 次 → 5 份，4 次以上 → 6 份
+function perfectStreak() { let n = 0; for (const r of history().slice().reverse()) { if (r.retry) continue; if (r.score !== 100) break; n++; } return n; }
+function streakFolds(streak) { return Math.min(6, streak + 2); }
+const KALEIDO_COLORS = ["#2f6f5e", "#d1495b", "#edae49", "#00798c", "#6a4c93"];
+const KALEIDO_INK = 3; // 一筆的長度上限 = 半徑 × 3
+let closeKaleidoscope = null;
+
+function openKaleidoscope(streak) {
+	if (closeKaleidoscope) closeKaleidoscope();
+	const folds = streakFolds(streak);
+	const canvas = el("canvas");
+	const ctx = canvas.getContext("2d");
+	const inkFill = el("div");
+	let color = KALEIDO_COLORS[0], pts = [], used = 0, done = false, pointer = null, G = { cx: 0, cy: 0, R: 0 };
+
+	// 一筆畫：點座標以中心為原點，每點帶寬度 w；用中點二次曲線畫平滑線，旋轉複製 folds 份，裁切在圓內
+	function draw() {
+		ctx.clearRect(0, 0, canvas.width, canvas.height);
+		ctx.save(); ctx.strokeStyle = getComputedStyle(document.body).getPropertyValue("--line"); ctx.lineWidth = 2; ctx.setLineDash([6, 8]);
+		ctx.beginPath(); ctx.arc(G.cx, G.cy, G.R, 0, 2 * Math.PI); ctx.stroke(); ctx.restore();
+		ctx.save(); ctx.beginPath(); ctx.arc(G.cx, G.cy, G.R, 0, 2 * Math.PI); ctx.clip();
+		ctx.strokeStyle = ctx.fillStyle = color; ctx.lineCap = "round";
+		const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+		for (let k = 0; k < folds; k++) {
+			ctx.save(); ctx.translate(G.cx, G.cy); ctx.rotate((2 * Math.PI * k) / folds);
+			if (pts.length === 1) { ctx.beginPath(); ctx.arc(pts[0].x, pts[0].y, pts[0].w / 2, 0, 2 * Math.PI); ctx.fill(); }
+			if (pts.length === 2) { ctx.lineWidth = pts[1].w; ctx.beginPath(); ctx.moveTo(pts[0].x, pts[0].y); ctx.lineTo(pts[1].x, pts[1].y); ctx.stroke(); }
+			for (let i = 1; i < pts.length - 1; i++) {
+				const from = i === 1 ? pts[0] : mid(pts[i - 1], pts[i]), to = i === pts.length - 2 ? pts[i + 1] : mid(pts[i], pts[i + 1]);
+				ctx.lineWidth = pts[i].w; ctx.beginPath(); ctx.moveTo(from.x, from.y); ctx.quadraticCurveTo(pts[i].x, pts[i].y, to.x, to.y); ctx.stroke();
+			}
+			ctx.restore();
+		}
+		ctx.restore();
+		inkFill.style.width = `${Math.max(0, 100 - (used / (G.R * KALEIDO_INK)) * 100)}%`;
+	}
+	function resize() {
+		const r = canvas.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+		canvas.width = Math.round(r.width * dpr); canvas.height = Math.round(r.height * dpr); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+		G = { cx: r.width / 2, cy: r.height / 2, R: Math.min(r.width, r.height) / 2 - 12 };
+		draw();
+	}
+	function at(e) { const r = canvas.getBoundingClientRect(); return { x: e.clientX - r.left - G.cx, y: e.clientY - r.top - G.cy, t: e.timeStamp }; }
+	const MAX_W = 12, MIN_W = 2.5;
+	canvas.addEventListener("pointerdown", (e) => {
+		if (done || pointer !== null) return;
+		pointer = e.pointerId; canvas.setPointerCapture(e.pointerId);
+		pts = [{ ...at(e), w: MAX_W * 0.7 }]; used = 0; draw();
+	});
+	canvas.addEventListener("pointermove", (e) => {
+		if (e.pointerId !== pointer || done) return;
+		for (const ev of e.getCoalescedEvents ? e.getCoalescedEvents() : [e]) {
+			const raw = at(ev), last = pts[pts.length - 1];
+			const p = { x: last.x + (raw.x - last.x) * 0.5, y: last.y + (raw.y - last.y) * 0.5, t: raw.t }; // 平滑手指抖動
+			const d = Math.hypot(p.x - last.x, p.y - last.y);
+			if (d < 1.5) continue;
+			const speed = d / Math.max(1, p.t - last.t); // px/ms：越快越細
+			p.w = last.w * 0.75 + Math.min(MAX_W, Math.max(MIN_W, MAX_W - speed * 7)) * 0.25;
+			pts.push(p); used += d;
+			if (used >= G.R * KALEIDO_INK) { done = true; break; }
+		}
+		draw();
+	});
+	const end = (e) => { if (e.pointerId === pointer) { pointer = null; if (pts.length) done = true; } };
+	canvas.addEventListener("pointerup", end);
+	canvas.addEventListener("pointercancel", end);
+
+	const swatches = KALEIDO_COLORS.map((c, i) => el("button", { type: "button", class: "swatch" + (i ? "" : " on"), style: `background:${c}`, "aria-label": "顏色" }));
+	swatches.forEach((s, i) => s.addEventListener("click", () => { color = KALEIDO_COLORS[i]; swatches.forEach((x) => x.classList.toggle("on", x === s)); draw(); }));
+	const overlay = el("div", { class: "kaleido" },
+		el("div", { class: "kaleido-bar" }, el("b", {}, `✨ 連續 ${streak} 次滿分！`),
+			el("button", { type: "button", class: "secondary", onclick: () => { pts = []; used = 0; done = false; draw(); } }, "重畫"),
+			el("button", { type: "button", onclick: () => closeKaleidoscope() }, "關閉")),
+		el("div", { class: "kaleido-tools" }, swatches, el("div", { class: "ink", title: "墨水" }, inkFill)),
+		el("p", { class: "muted" }, `只有一筆！畫出的線會繞中心複製 ${folds} 份。`),
+		canvas);
+	document.body.append(overlay);
+	window.addEventListener("resize", resize);
+	closeKaleidoscope = () => { overlay.remove(); window.removeEventListener("resize", resize); closeKaleidoscope = null; };
+	resize();
+}
+
 
 // ---------- router ----------
 function rerender() {
 	speechSynthesis.cancel();
+	if (closeKaleidoscope) closeKaleidoscope();
 	const [, view, key] = location.hash.split("/");
+	if (view === "kaleido") setTimeout(() => openKaleidoscope(Number(key) || 1)); // 測試用：#/kaleido/連續次數
 	const found = (view === "review" || view === "test") && findChapter(key);
 	pad.show(!!found && PAD_SUBJECTS.includes(found.term.subject));
 	const content = view === "term" ? termView(key) : view === "review" ? reviewView(key) : view === "test" ? testView(key) : view === "history" ? historyView() : homeView();
