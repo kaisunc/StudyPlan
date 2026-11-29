@@ -246,21 +246,51 @@ function notFound() { return [el("h1", {}, "找不到這個頁面"), el("a", { c
 
 // ---------- scratchpad (數學、自然 的複習與測驗頁) ----------
 const PAD_SUBJECTS = ["數學", "自然"];
+const KALEIDO_FOLDS = [1, 3, 4, 5, 6]; // 1 = 一般草稿；其他 = 繞中心旋轉複製幾份（萬花筒）
 const pad = (() => {
 	const canvas = el("canvas");
 	const ctx = canvas.getContext("2d");
-	let strokes = [], current = null, pointer = null;
+	let strokes = [], current = null, pointer = null, folds = 1;
+	let G = { cx: 0, cy: 0, R: 0 }; // 畫布中心與萬花筒最大半徑（CSS 像素）
 	function pen() { ctx.lineWidth = 2.5; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.strokeStyle = getComputedStyle(document.body).color; }
+	// 畫出筆畫 s 從第 from 點開始的部分；萬花筒筆畫的點以畫布中心為原點，旋轉複製並裁切在圓內
+	function trace(s, from) {
+		const pts = s.pts.slice(Math.max(0, from - 1));
+		const [ox, oy] = s.folds > 1 ? [G.cx, G.cy] : [0, 0];
+		ctx.save();
+		if (s.folds > 1) { ctx.beginPath(); ctx.arc(G.cx, G.cy, G.R, 0, 2 * Math.PI); ctx.clip(); }
+		for (let k = 0; k < s.folds; k++) {
+			const a = (2 * Math.PI * k) / s.folds, cos = Math.cos(a), sin = Math.sin(a);
+			const at = ([x, y]) => [ox + x * cos - y * sin, oy + x * sin + y * cos];
+			ctx.beginPath();
+			pts.forEach((p, i) => { const [x, y] = at(p); if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); });
+			if (pts.length === 1) { const [x, y] = at(pts[0]); ctx.lineTo(x + 0.1, y); }
+			ctx.stroke();
+		}
+		ctx.restore();
+	}
+	function guide() {
+		ctx.save(); ctx.strokeStyle = getComputedStyle(document.body).getPropertyValue("--accent"); ctx.globalAlpha = 0.35; ctx.lineWidth = 1.5; ctx.setLineDash([6, 6]);
+		ctx.beginPath(); ctx.arc(G.cx, G.cy, G.R, 0, 2 * Math.PI); ctx.stroke();
+		ctx.setLineDash([]); ctx.beginPath(); ctx.arc(G.cx, G.cy, 3, 0, 2 * Math.PI); ctx.stroke();
+		ctx.restore();
+	}
 	function redraw() {
 		ctx.clearRect(0, 0, canvas.width, canvas.height); pen();
-		for (const s of strokes) { ctx.beginPath(); s.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); if (s.length === 1) ctx.lineTo(s[0][0] + 0.1, s[0][1]); ctx.stroke(); }
+		if (folds > 1) guide();
+		for (const s of strokes) trace(s, 0);
 	}
-	function resize() { const r = canvas.getBoundingClientRect(), dpr = window.devicePixelRatio || 1; canvas.width = Math.round(r.width * dpr); canvas.height = Math.round(r.height * dpr); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); redraw(); }
-	function point(e) { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
-	canvas.addEventListener("pointerdown", (e) => { if (pointer !== null) return; pointer = e.pointerId; canvas.setPointerCapture(e.pointerId); current = [point(e)]; strokes.push(current); redraw(); });
+	function resize() {
+		const r = canvas.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+		canvas.width = Math.round(r.width * dpr); canvas.height = Math.round(r.height * dpr); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+		G = { cx: r.width / 2, cy: r.height / 2, R: Math.min(r.width, r.height) / 2 - 8 };
+		redraw();
+	}
+	function point(e, s) { const r = canvas.getBoundingClientRect(), [ox, oy] = s.folds > 1 ? [G.cx, G.cy] : [0, 0]; return [e.clientX - r.left - ox, e.clientY - r.top - oy]; }
+	canvas.addEventListener("pointerdown", (e) => { if (pointer !== null) return; pointer = e.pointerId; canvas.setPointerCapture(e.pointerId); current = { folds, pts: [] }; current.pts.push(point(e, current)); strokes.push(current); trace(current, 0); });
 	canvas.addEventListener("pointermove", (e) => {
 		if (e.pointerId !== pointer) return;
-		for (const ev of e.getCoalescedEvents ? e.getCoalescedEvents() : [e]) { const p = point(ev), q = current[current.length - 1]; current.push(p); ctx.beginPath(); ctx.moveTo(q[0], q[1]); ctx.lineTo(p[0], p[1]); ctx.stroke(); }
+		for (const ev of e.getCoalescedEvents ? e.getCoalescedEvents() : [e]) { current.pts.push(point(ev, current)); trace(current, current.pts.length - 1); }
 	});
 	const end = (e) => { if (e.pointerId === pointer) { pointer = null; current = null; } };
 	canvas.addEventListener("pointerup", end);
@@ -268,8 +298,10 @@ const pad = (() => {
 
 	const isOpen = () => document.body.classList.contains("pad-open");
 	function setOpen(open) { document.body.classList.toggle("pad-open", open); if (open) resize(); }
+	const foldButton = el("button", { type: "button", class: "secondary", title: "萬花筒" }, "✳ 關");
+	foldButton.addEventListener("click", () => { folds = KALEIDO_FOLDS[(KALEIDO_FOLDS.indexOf(folds) + 1) % KALEIDO_FOLDS.length]; foldButton.textContent = folds > 1 ? `✳ ${folds}` : "✳ 關"; redraw(); });
 	const panel = el("div", { class: "pad" },
-		el("div", { class: "pad-bar" }, el("span", { class: "muted" }, "草稿"),
+		el("div", { class: "pad-bar" }, el("span", { class: "muted" }, "草稿"), foldButton,
 			el("button", { type: "button", class: "secondary", onclick: () => { strokes.pop(); redraw(); } }, "↶ 復原"),
 			el("button", { type: "button", class: "secondary", onclick: () => { strokes = []; redraw(); } }, "清除"),
 			el("button", { type: "button", onclick: () => setOpen(false) }, "收起")),
