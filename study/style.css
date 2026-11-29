@@ -76,8 +76,6 @@ button.egg { background: linear-gradient(90deg, #d1495b, #edae49, #00798c, #6a4c
 .kaleido-bar b { flex: 1; font-size: 18px; }
 .kaleido-tools { display: flex; gap: 10px; align-items: center; margin-top: 10px; }
 .kaleido .muted { margin: 6px 0 0; }
-.swatch { width: 32px; height: 32px; padding: 0; border-radius: 50%; border: 3px solid transparent; }
-.swatch.on { border-color: var(--text); }
 .ink { flex: 1; height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
 .ink div { height: 100%; width: 100%; background: var(--accent); }
 .kaleido canvas { flex: 1; width: 100%; min-height: 0; touch-action: none; display: block; }

@@ -285,8 +285,8 @@ const pad = (() => {
 // 連續滿分次數（不含錯題練習）：1 次 → 3 份，2 次 → 4 份，3 次 → 5 份，4 次以上 → 6 份
 function perfectStreak() { let n = 0; for (const r of history().slice().reverse()) { if (r.retry) continue; if (r.score !== 100) break; n++; } return n; }
 function streakFolds(streak) { return Math.min(6, streak + 2); }
-const KALEIDO_COLORS = ["#2f6f5e", "#d1495b", "#edae49", "#00798c", "#6a4c93"];
 const KALEIDO_INK = 3; // 一筆的長度上限 = 半徑 × 3
+const KALEIDO_WIDTH = 3.5, KALEIDO_TAPER = 40; // 線寬：頭尾在 40px 內由細變粗，中段固定
 let closeKaleidoscope = null;
 
 function openKaleidoscope(streak) {
@@ -295,23 +295,28 @@ function openKaleidoscope(streak) {
 	const canvas = el("canvas");
 	const ctx = canvas.getContext("2d");
 	const inkFill = el("div");
-	let color = KALEIDO_COLORS[0], pts = [], used = 0, done = false, pointer = null, G = { cx: 0, cy: 0, R: 0 };
+	let pts = [], used = 0, done = false, pointer = null, G = { cx: 0, cy: 0, R: 0 };
 
-	// 一筆畫：點座標以中心為原點，每點帶寬度 w；用中點二次曲線畫平滑線，旋轉複製 folds 份，裁切在圓內
+	// 點 i 的線寬：依它在筆畫中的位置（s = 從起點算起的長度），頭尾漸細、中段固定
+	function width(i) { const taper = Math.max(1, Math.min(KALEIDO_TAPER, used / 2)); return KALEIDO_WIDTH * Math.max(0.15, Math.min(1, pts[i].s / taper, (used - pts[i].s) / taper)); }
+	// 一筆畫：點座標以中心為原點；用中點二次曲線畫平滑線，旋轉複製 folds 份，裁切在圓內
 	function draw() {
 		ctx.clearRect(0, 0, canvas.width, canvas.height);
-		ctx.save(); ctx.strokeStyle = getComputedStyle(document.body).getPropertyValue("--line"); ctx.lineWidth = 2; ctx.setLineDash([6, 8]);
-		ctx.beginPath(); ctx.arc(G.cx, G.cy, G.R, 0, 2 * Math.PI); ctx.stroke(); ctx.restore();
+		const ink = getComputedStyle(document.body).color;
+		if (!done) {
+			ctx.save(); ctx.strokeStyle = getComputedStyle(document.body).getPropertyValue("--line"); ctx.lineWidth = 2; ctx.setLineDash([6, 8]);
+			ctx.beginPath(); ctx.arc(G.cx, G.cy, G.R, 0, 2 * Math.PI); ctx.stroke(); ctx.restore();
+		}
 		ctx.save(); ctx.beginPath(); ctx.arc(G.cx, G.cy, G.R, 0, 2 * Math.PI); ctx.clip();
-		ctx.strokeStyle = ctx.fillStyle = color; ctx.lineCap = "round";
+		ctx.strokeStyle = ctx.fillStyle = ink; ctx.lineCap = "round";
 		const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
 		for (let k = 0; k < folds; k++) {
 			ctx.save(); ctx.translate(G.cx, G.cy); ctx.rotate((2 * Math.PI * k) / folds);
-			if (pts.length === 1) { ctx.beginPath(); ctx.arc(pts[0].x, pts[0].y, pts[0].w / 2, 0, 2 * Math.PI); ctx.fill(); }
-			if (pts.length === 2) { ctx.lineWidth = pts[1].w; ctx.beginPath(); ctx.moveTo(pts[0].x, pts[0].y); ctx.lineTo(pts[1].x, pts[1].y); ctx.stroke(); }
+			if (pts.length === 1) { ctx.beginPath(); ctx.arc(pts[0].x, pts[0].y, KALEIDO_WIDTH * 0.3, 0, 2 * Math.PI); ctx.fill(); }
+			if (pts.length === 2) { ctx.lineWidth = width(1); ctx.beginPath(); ctx.moveTo(pts[0].x, pts[0].y); ctx.lineTo(pts[1].x, pts[1].y); ctx.stroke(); }
 			for (let i = 1; i < pts.length - 1; i++) {
 				const from = i === 1 ? pts[0] : mid(pts[i - 1], pts[i]), to = i === pts.length - 2 ? pts[i + 1] : mid(pts[i], pts[i + 1]);
-				ctx.lineWidth = pts[i].w; ctx.beginPath(); ctx.moveTo(from.x, from.y); ctx.quadraticCurveTo(pts[i].x, pts[i].y, to.x, to.y); ctx.stroke();
+				ctx.lineWidth = width(i); ctx.beginPath(); ctx.moveTo(from.x, from.y); ctx.quadraticCurveTo(pts[i].x, pts[i].y, to.x, to.y); ctx.stroke();
 			}
 			ctx.restore();
 		}
@@ -324,38 +329,43 @@ function openKaleidoscope(streak) {
 		G = { cx: r.width / 2, cy: r.height / 2, R: Math.min(r.width, r.height) / 2 - 12 };
 		draw();
 	}
-	function at(e) { const r = canvas.getBoundingClientRect(); return { x: e.clientX - r.left - G.cx, y: e.clientY - r.top - G.cy, t: e.timeStamp }; }
-	const MAX_W = 12, MIN_W = 2.5;
+	// 完成：彈一下、放大淡出，然後關閉
+	function finish() {
+		done = true; draw();
+		const anim = canvas.animate([
+			{ transform: "scale(1)", opacity: 1 },
+			{ transform: "scale(1.12)", opacity: 1, offset: 0.2 },
+			{ transform: "scale(0.96)", opacity: 1, offset: 0.4 },
+			{ transform: "scale(1.03)", opacity: 1, offset: 0.55 },
+			{ transform: "scale(1.3)", opacity: 0 },
+		], { duration: 1600, easing: "ease-in-out", fill: "forwards" });
+		anim.onfinish = () => { if (closeKaleidoscope) closeKaleidoscope(); };
+	}
+	function at(e) { const r = canvas.getBoundingClientRect(); return { x: e.clientX - r.left - G.cx, y: e.clientY - r.top - G.cy }; }
 	canvas.addEventListener("pointerdown", (e) => {
 		if (done || pointer !== null) return;
 		pointer = e.pointerId; canvas.setPointerCapture(e.pointerId);
-		pts = [{ ...at(e), w: MAX_W * 0.7 }]; used = 0; draw();
+		pts = [{ ...at(e), s: 0 }]; used = 0; draw();
 	});
 	canvas.addEventListener("pointermove", (e) => {
 		if (e.pointerId !== pointer || done) return;
 		for (const ev of e.getCoalescedEvents ? e.getCoalescedEvents() : [e]) {
 			const raw = at(ev), last = pts[pts.length - 1];
-			const p = { x: last.x + (raw.x - last.x) * 0.5, y: last.y + (raw.y - last.y) * 0.5, t: raw.t }; // 平滑手指抖動
+			const p = { x: last.x + (raw.x - last.x) * 0.5, y: last.y + (raw.y - last.y) * 0.5 }; // 平滑手指抖動
 			const d = Math.hypot(p.x - last.x, p.y - last.y);
 			if (d < 1.5) continue;
-			const speed = d / Math.max(1, p.t - last.t); // px/ms：越快越細
-			p.w = last.w * 0.75 + Math.min(MAX_W, Math.max(MIN_W, MAX_W - speed * 7)) * 0.25;
-			pts.push(p); used += d;
-			if (used >= G.R * KALEIDO_INK) { done = true; break; }
+			used += d; p.s = used; pts.push(p);
+			if (used >= G.R * KALEIDO_INK) { pointer = null; finish(); return; }
 		}
 		draw();
 	});
-	const end = (e) => { if (e.pointerId === pointer) { pointer = null; if (pts.length) done = true; } };
+	const end = (e) => { if (e.pointerId === pointer) { pointer = null; if (pts.length > 1) finish(); else { pts = []; draw(); } } };
 	canvas.addEventListener("pointerup", end);
 	canvas.addEventListener("pointercancel", end);
 
-	const swatches = KALEIDO_COLORS.map((c, i) => el("button", { type: "button", class: "swatch" + (i ? "" : " on"), style: `background:${c}`, "aria-label": "顏色" }));
-	swatches.forEach((s, i) => s.addEventListener("click", () => { color = KALEIDO_COLORS[i]; swatches.forEach((x) => x.classList.toggle("on", x === s)); draw(); }));
 	const overlay = el("div", { class: "kaleido" },
-		el("div", { class: "kaleido-bar" }, el("b", {}, `✨ 連續 ${streak} 次滿分！`),
-			el("button", { type: "button", class: "secondary", onclick: () => { pts = []; used = 0; done = false; draw(); } }, "重畫"),
-			el("button", { type: "button", onclick: () => closeKaleidoscope() }, "關閉")),
-		el("div", { class: "kaleido-tools" }, swatches, el("div", { class: "ink", title: "墨水" }, inkFill)),
+		el("div", { class: "kaleido-bar" }, el("b", {}, `✨ 連續 ${streak} 次滿分！`), el("button", { type: "button", onclick: () => closeKaleidoscope() }, "關閉")),
+		el("div", { class: "kaleido-tools" }, el("div", { class: "ink", title: "墨水" }, inkFill)),
 		el("p", { class: "muted" }, `只有一筆！畫出的線會繞中心複製 ${folds} 份。`),
 		canvas);
 	document.body.append(overlay);
